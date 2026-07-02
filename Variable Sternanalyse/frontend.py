@@ -125,16 +125,18 @@ class VariableStarApp(ctk.CTk):
         self.btn_export_png = ctk.CTkButton(self.sidebar_frame, text="Graph als PNG speichern", state="disabled", fg_color="gray30", text_color_disabled="gray60", command=self.handle_export_png)
         self.btn_export_png.grid(row=17, column=0, padx=20, pady=5, sticky="ew")
         
+        # --- NEU: Video Export Button ---
+        self.btn_export_vid = ctk.CTkButton(self.sidebar_frame, text="🎬 Animiertes Video erstellen", state="disabled", fg_color="gray30", text_color_disabled="gray60", command=self.handle_export_video)
+        self.btn_export_vid.grid(row=18, column=0, padx=20, pady=5, sticky="ew")
+
         self.btn_export_bav = ctk.CTkButton(self.sidebar_frame, text="BAV Export (Format C & Lichtkurve)", state="disabled", fg_color="gray30", text_color_disabled="gray60", command=self.open_bav_export_dialog)
-        self.btn_export_bav.grid(row=18, column=0, padx=20, pady=5, sticky="ew")
+        self.btn_export_bav.grid(row=19, column=0, padx=20, pady=5, sticky="ew")
 
-        self.sidebar_frame.grid_rowconfigure(19, weight=1) 
+        self.sidebar_frame.grid_rowconfigure(20, weight=1) 
         self.result_textbox = ctk.CTkTextbox(self.sidebar_frame) 
-        self.result_textbox.grid(row=19, column=0, padx=20, pady=10, sticky="nsew")
-        self.result_textbox.insert("0.0", "Bereit.\nBitte Bild laden...")
-
+        self.result_textbox.grid(row=20, column=0, padx=20, pady=10, sticky="nsew")
         self.status_label = ctk.CTkLabel(self.sidebar_frame, text="Status: Bereit", text_color="gray")
-        self.status_label.grid(row=19, column=0, padx=20, pady=10, sticky="s")
+        self.status_label.grid(row=20, column=0, padx=20, pady=10, sticky="s")
 
     def _create_separator(self, row):
         sep = ctk.CTkFrame(self.sidebar_frame, height=2, fg_color="gray40")
@@ -278,7 +280,8 @@ class VariableStarApp(ctk.CTk):
             self.btn_smart_comp.configure(state="disabled")
             self.btn_export.configure(state="disabled", fg_color="gray30") 
             self.btn_export_png.configure(state="disabled", fg_color="gray30")
-            self.btn_export_bav.configure(state="disabled", fg_color="gray30")            
+            if hasattr(self, 'btn_export_vid'): self.btn_export_vid.configure(state="disabled", fg_color="gray30") # <-- NEU
+            self.btn_export_bav.configure(state="disabled", fg_color="gray30")
             self.update_plot()
         else:
             self.status_label.configure(text=message, text_color="red")
@@ -624,6 +627,8 @@ class VariableStarApp(ctk.CTk):
             self.btn_export.configure(state="normal", fg_color="#b08d17", hover_color="#8a6e11") 
             if hasattr(self, 'btn_export_png'):
                 self.btn_export_png.configure(state="normal", fg_color="#2b7b4a", hover_color="#1e5c36")
+            if hasattr(self, 'btn_export_vid'): # <-- NEU
+                self.btn_export_vid.configure(state="normal", fg_color="#b87333", hover_color="#8c5827")
             if hasattr(self, 'btn_export_bav'):
                 self.btn_export_bav.configure(state="normal", fg_color="#8e44ad", hover_color="#732d91")
             self.plot_lightcurve()
@@ -682,6 +687,40 @@ class VariableStarApp(ctk.CTk):
                 self.status_label.configure(text=f"Gespeichert: {os.path.basename(filepath)}", text_color="green")
             except Exception as e: 
                 messagebox.showerror("Fehler", f"Konnte Bild nicht speichern:\n{e}")
+                
+    def handle_export_video(self):
+        filepath = filedialog.asksaveasfilename(
+            title="Animiertes Video speichern", 
+            defaultextension=".mp4", 
+            filetypes=[("MP4 Video", "*.mp4")]
+        )
+        if not filepath:
+            return
+
+        self.btn_export_vid.configure(state="disabled", text="Rendere Video...")
+        self.status_label.configure(text="Video wird generiert (Das kann etwas dauern)...", text_color="orange")
+        self.update_idletasks()
+
+        def video_task():
+            success, msg = self.backend.export_animated_timelapse(
+                output_mp4=filepath, 
+                progress_callback=lambda p: self.after(0, lambda: self.status_label.configure(text=f"Rendere Video: {int(p*100)}%"))
+            )
+            
+            self.after(0, lambda: self._video_done(success, msg, filepath))
+
+        import threading
+        threading.Thread(target=video_task, daemon=True).start()
+
+    def _video_done(self, success, msg, filepath):
+        self.btn_export_vid.configure(state="normal", text="🎬 Animiertes Video erstellen")
+        if success:
+            self.status_label.configure(text="Video fertig!", text_color="green")
+            self.result_textbox.insert("end", f"\n\n--- VIDEO EXPORT ---\nGespeichert unter:\n{filepath}\n")
+            messagebox.showinfo("Erfolg", "Das animierte Timelapse-Video wurde erfolgreich erstellt!")
+        else:
+            self.status_label.configure(text="Fehler beim Rendern", text_color="red")
+            messagebox.showerror("Video Fehler", msg)
 
     def update_plot(self):
         self.toolbar_frame.grid() 

@@ -73,7 +73,7 @@ class AstroBackend:
                 f.write("#OBSCODE=\n")
                 f.write("#OBSTYPE=CCD\n")
                 f.write("#DATE=HJD\n")
-                f.write("#SOFTWARE=VStar Analyzer v1.0\n")
+                f.write("#SOFTWARE=VStar Analyzer v2.0\n")
                 f.write("#BAVCAT=\n")
 
                 for t, mag in zip(self.results_time_raw, self.results_delta_mag):
@@ -689,6 +689,8 @@ class AstroBackend:
     def recalculate_from_tracking_data(self):
         raw_times = []
         raw_mags = []
+        raw_filepaths = []
+        raw_t_pos = []
         
         # Koordinaten des Zielsterns für die HJD-Korrektur ermitteln
         target_coord = None
@@ -714,18 +716,23 @@ class AstroBackend:
                         
                 raw_times.append(obs_time)
                 raw_mags.append(frame["delta_mag"])
+                raw_filepaths.append(frame["filepath"])
+                raw_t_pos.append(frame["t_pos"])
                 
         # Sigma Clipping für Ausreißer (entfernt Werte > 3 Standardabweichungen)
         if len(raw_mags) > 10:
             clipped = sigma_clip(raw_mags, sigma=3.0, maxiters=3)
-            # FIX: getmaskarray garantiert ein Array, auch wenn 0 Ausreißer gefunden wurden
             mask = ~np.ma.getmaskarray(clipped) 
             
             self.results_time_raw = np.array(raw_times)[mask].tolist()
             self.results_delta_mag = np.array(raw_mags)[mask].tolist()
+            self.results_filepaths = np.array(raw_filepaths)[mask].tolist()
+            self.results_t_pos = np.array(raw_t_pos)[mask].tolist()
         else:
             self.results_time_raw = raw_times
             self.results_delta_mag = raw_mags
+            self.results_filepaths = raw_filepaths
+            self.results_t_pos = raw_t_pos
             
         return self.calculate_statistics()
 
@@ -759,3 +766,131 @@ class AstroBackend:
             "amplitude": amplitude,
             "period": period_str
         }
+        
+    def export_animated_timelapse(self, output_mp4, progress_callback=None):
+        if not hasattr(self, 'results_filepaths') or not self.results_time_raw:
+            return False, "Keine Daten für ein Video vorhanden."
+            
+        try:
+            import cv2
+            import numpy as np
+            import subprocess
+            import matplotlib.pyplot as plt
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+            from astropy.io import fits
+
+            # FFmpeg Command vorbereiten (wir streamen die Bilder direkt in ffmpeg)
+            fps = 15
+            ffmpeg_cmd = [
+                'ffmpeg', '-y', '-f', 'image2pipe', '-vcodec', 'png', '-r', str(fps),
+                '-i', '-', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', output_mp4
+            ]
+            
+            process = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+            # Extrahiere die gefilterten Daten für den Plot
+            x_data = self.plot_times
+            y_data = self.results_delta_mag
+            
+            # Sicherheitscheck: Wie viele Frames haben wir final?
+            total_frames = min(len(self.results_filepaths), len(x_data), len(y_data))
+
+            # --- NEU: X-Achsen Beschriftung dynamisch wie in der GUI ---
+            if self.results_time_raw[0] > 2400000:
+                base_jd = int(self.results_time_raw[0])
+                xlabel = f"HJD {base_jd} +"
+            else:
+                xlabel = "Zeit (Bilder)"
+
+            # Matplotlib Figure aufbauen
+            fig, ax = plt.subplots(figsize=(6, 4), dpi=150)
+            fig.patch.set_facecolor('#1a1a1a')
+            ax.set_facecolor('#1a1a1a')
+            ax.tick_params(colors='white')
+            for spine in ax.spines.values(): spine.set_edgecolor('gray')
+            ax.set_xlabel(xlabel, color='white', weight='bold')
+            ax.set_ylabel("Δ mag", color='white', weight='bold')
+            ax.invert_yaxis()
+            
+            # --- NEU: Margins für X UND Y Achse ---
+            margin_y = (max(y_data) - min(y_data)) * 0.1
+            margin_x = (max(x_data) - min(x_data)) * 0.05
+            ax.set_ylim(max(y_data) + margin_y, min(y_data) - margin_y)
+            ax.set_xlim(min(x_data) - margin_x, max(x_data) + margin_x)
+
+            canvas = FigureCanvasAgg(fig)
+
+            for idx in range(total_frames):
+                filepath = self.results_filepaths[idx]
+                tx, ty = self.results_t_pos[idx] # Aktuelle Sternposition aus dem Tracking
+                
+                # 1. BILD AUSLESEN UND CROPPEN
+                with fits.open(filepath) as hdul:
+                    data = hdul[0].data
+                    
+                crop_r = 200
+                ty, tx = int(ty), int(tx)
+                y1, y2 = max(0, ty - crop_r), min(data.shape[0], ty + crop_r)
+                x1, x2 = max(0, tx - crop_r), min(data.shape[1], tx + crop_r)
+                
+                img_crop = data[y1:y2, x1:x2]
+                
+                # FITS stretchen (min/max), um es als normales Bild darzustellen
+                # Pro-Tipp: 15 statt 5 für einen etwas dunkleren, rauschfreieren Hintergrund
+                vmin, vmax = np.percentile(img_crop, 15), np.percentile(img_crop, 99) 
+                if vmax - vmin == 0: vmax = vmin + 1 # Verhindert Absturz bei komplett schwarzen Bildern
+                    
+                img_norm = np.clip((img_crop - vmin) / (vmax - vmin) * 255, 0, 255).astype(np.uint8)
+                img_color = cv2.cvtColor(img_norm, cv2.COLOR_GRAY2BGR)
+                
+                # Roten Kringel dynamisch zeichnen
+                center_x = tx - x1
+                center_y = ty - y1
+                cv2.circle(img_color, (center_x, center_y), self.aperture_r + 5, (0, 0, 255), 2)
+                
+                img_resized = cv2.resize(img_color, (600, 600), interpolation=cv2.INTER_NEAREST)
+
+                # 2. GRAPH UPDATEN
+                ax.clear()
+                ax.set_facecolor('#1a1a1a')
+                ax.invert_yaxis()
+                
+                # --- NEU: Hier auch die neuen Margins und Labels im Frame-Loop anwenden ---
+                ax.set_ylim(max(y_data) + margin_y, min(y_data) - margin_y)
+                ax.set_xlim(min(x_data) - margin_x, max(x_data) + margin_x)
+                ax.set_xlabel(xlabel, color='white', weight='bold')
+                ax.set_ylabel("Δ mag", color='white', weight='bold')
+                ax.tick_params(colors='white')
+                for spine in ax.spines.values(): spine.set_edgecolor('gray')
+                
+                # Bisherige und aktuelle Punkte malen
+                ax.plot(x_data[:idx+1], y_data[:idx+1], marker='o', markersize=3, linestyle='', color='gray', alpha=0.5)
+                ax.plot(x_data[idx], y_data[idx], marker='o', markersize=8, color='red')
+                
+                canvas.draw()
+                plot_img = np.array(canvas.buffer_rgba())
+                plot_bgr = cv2.cvtColor(plot_img, cv2.COLOR_RGBA2BGR)
+                
+                h, w = plot_bgr.shape[:2]
+                new_w = int(w * (600 / h))
+                plot_resized = cv2.resize(plot_bgr, (new_w, 600))
+
+                # 3. BEIDES NEBENEINANDER KLEBEN
+                final_frame = np.hstack((img_resized, plot_resized))
+
+                # 4. AN FFMPEG SENDEN
+                is_success, buffer = cv2.imencode('.png', final_frame)
+                process.stdin.write(buffer.tobytes())
+
+                if progress_callback:
+                    progress_callback((idx + 1) / total_frames)
+
+            # Aufräumen
+            process.stdin.close()
+            process.wait()
+            plt.close(fig)
+
+            return True, "Video erfolgreich erstellt!"
+
+        except Exception as e:
+            return False, f"Fehler beim Video-Export:\n{e}"
