@@ -779,7 +779,7 @@ class AstroBackend:
             from matplotlib.backends.backend_agg import FigureCanvasAgg
             from astropy.io import fits
 
-            # FFmpeg Command vorbereiten (wir streamen die Bilder direkt in ffmpeg)
+            # FFmpeg Command vorbereiten
             fps = 15
             ffmpeg_cmd = [
                 'ffmpeg', '-y', '-f', 'image2pipe', '-vcodec', 'png', '-r', str(fps),
@@ -792,10 +792,20 @@ class AstroBackend:
             x_data = self.plot_times
             y_data = self.results_delta_mag
             
-            # Sicherheitscheck: Wie viele Frames haben wir final?
+            # Statistik für die Hilfslinien berechnen
+            val_brightest = np.min(y_data)
+            val_faintest = np.max(y_data) 
+            val_median = np.median(y_data) 
+            
+            # Gleitenden Durchschnitt berechnen
+            w_size = max(3, min(25, len(y_data) // 20))
+            pad_left = w_size // 2
+            pad_right = w_size - 1 - pad_left
+            y_padded = np.pad(y_data, (pad_left, pad_right), mode='edge')
+            y_smooth = np.convolve(y_padded, np.ones(w_size)/w_size, mode='valid')
+            
             total_frames = min(len(self.results_filepaths), len(x_data), len(y_data))
 
-            # --- NEU: X-Achsen Beschriftung dynamisch wie in der GUI ---
             if self.results_time_raw[0] > 2400000:
                 base_jd = int(self.results_time_raw[0])
                 xlabel = f"HJD {base_jd} +"
@@ -805,24 +815,15 @@ class AstroBackend:
             # Matplotlib Figure aufbauen
             fig, ax = plt.subplots(figsize=(6, 4), dpi=150)
             fig.patch.set_facecolor('#1a1a1a')
-            ax.set_facecolor('#1a1a1a')
-            ax.tick_params(colors='white')
-            for spine in ax.spines.values(): spine.set_edgecolor('gray')
-            ax.set_xlabel(xlabel, color='white', weight='bold')
-            ax.set_ylabel("Δ mag", color='white', weight='bold')
-            ax.invert_yaxis()
             
-            # --- NEU: Margins für X UND Y Achse ---
-            margin_y = (max(y_data) - min(y_data)) * 0.1
-            margin_x = (max(x_data) - min(x_data)) * 0.05
-            ax.set_ylim(max(y_data) + margin_y, min(y_data) - margin_y)
-            ax.set_xlim(min(x_data) - margin_x, max(x_data) + margin_x)
-
+            margin_y = (val_faintest - val_brightest) * 0.1
+            margin_x = (max(x_data) - min(x_data)) * 0.08 # Hauch breiter für die Schrift
+            
             canvas = FigureCanvasAgg(fig)
 
             for idx in range(total_frames):
                 filepath = self.results_filepaths[idx]
-                tx, ty = self.results_t_pos[idx] # Aktuelle Sternposition aus dem Tracking
+                tx, ty = self.results_t_pos[idx] 
                 
                 # 1. BILD AUSLESEN UND CROPPEN
                 with fits.open(filepath) as hdul:
@@ -835,15 +836,12 @@ class AstroBackend:
                 
                 img_crop = data[y1:y2, x1:x2]
                 
-                # FITS stretchen (min/max), um es als normales Bild darzustellen
-                # Pro-Tipp: 15 statt 5 für einen etwas dunkleren, rauschfreieren Hintergrund
                 vmin, vmax = np.percentile(img_crop, 15), np.percentile(img_crop, 99) 
-                if vmax - vmin == 0: vmax = vmin + 1 # Verhindert Absturz bei komplett schwarzen Bildern
+                if vmax - vmin == 0: vmax = vmin + 1 
                     
                 img_norm = np.clip((img_crop - vmin) / (vmax - vmin) * 255, 0, 255).astype(np.uint8)
                 img_color = cv2.cvtColor(img_norm, cv2.COLOR_GRAY2BGR)
                 
-                # Roten Kringel dynamisch zeichnen
                 center_x = tx - x1
                 center_y = ty - y1
                 cv2.circle(img_color, (center_x, center_y), self.aperture_r + 5, (0, 0, 255), 2)
@@ -855,17 +853,34 @@ class AstroBackend:
                 ax.set_facecolor('#1a1a1a')
                 ax.invert_yaxis()
                 
-                # --- NEU: Hier auch die neuen Margins und Labels im Frame-Loop anwenden ---
-                ax.set_ylim(max(y_data) + margin_y, min(y_data) - margin_y)
+                ax.set_ylim(val_faintest + margin_y, val_brightest - margin_y)
                 ax.set_xlim(min(x_data) - margin_x, max(x_data) + margin_x)
                 ax.set_xlabel(xlabel, color='white', weight='bold')
                 ax.set_ylabel("Δ mag", color='white', weight='bold')
                 ax.tick_params(colors='white')
                 for spine in ax.spines.values(): spine.set_edgecolor('gray')
                 
+                # Horizontale Hilfslinien einzeichnen (zorder=1 damit sie hinten liegen)
+                ax.axhline(val_brightest, color='#2ecc71', linestyle='--', alpha=0.4, linewidth=1, zorder=1)
+                ax.axhline(val_faintest, color='#e74c3c', linestyle='--', alpha=0.4, linewidth=1, zorder=1)
+                ax.axhline(val_median, color='gray', linestyle=':', alpha=0.5, linewidth=1, zorder=1)
+                
+                # --- NEU: Text ganz bündig nach rechts schieben und Box hinterlegen ---
+                text_x = max(x_data) + margin_x * 0.95 
+                # Diese bbox macht einen kleinen dunkelgrauen Hintergrund hinter die Schrift
+                bbox_props = dict(boxstyle="square,pad=0.2", fc="#1a1a1a", ec="none")
+                
+                ax.text(text_x, val_brightest, 'Max', color='#2ecc71', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
+                ax.text(text_x, val_faintest, 'Min', color='#e74c3c', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
+                ax.text(text_x, val_median, 'Med', color='gray', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
+                
+                # Den gleitenden Durchschnitt bis zum aktuellen Frame zeichnen
+                if idx > 0:
+                    ax.plot(x_data[:idx+1], y_smooth[:idx+1], "r--", linewidth=1.5, alpha=0.9, zorder=5)
+                
                 # Bisherige und aktuelle Punkte malen
-                ax.plot(x_data[:idx+1], y_data[:idx+1], marker='o', markersize=3, linestyle='', color='gray', alpha=0.5)
-                ax.plot(x_data[idx], y_data[idx], marker='o', markersize=8, color='red')
+                ax.plot(x_data[:idx+1], y_data[:idx+1], marker='o', markersize=3, linestyle='', color='gray', alpha=0.5, zorder=6)
+                ax.plot(x_data[idx], y_data[idx], marker='o', markersize=8, color='red', zorder=7)
                 
                 canvas.draw()
                 plot_img = np.array(canvas.buffer_rgba())
