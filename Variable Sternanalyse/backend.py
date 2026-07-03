@@ -779,8 +779,8 @@ class AstroBackend:
             from matplotlib.backends.backend_agg import FigureCanvasAgg
             from astropy.io import fits
 
-            # FFmpeg Command vorbereiten
-            fps = 15
+            # --- FRAMERATE: Exakt 24 fps (synchron zum Shortstacker) ---
+            fps = 24
             ffmpeg_cmd = [
                 'ffmpeg', '-y', '-f', 'image2pipe', '-vcodec', 'png', '-r', str(fps),
                 '-i', '-', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', output_mp4
@@ -788,16 +788,15 @@ class AstroBackend:
             
             process = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-            # Extrahiere die gefilterten Daten für den Plot
+            # Daten extrahieren
             x_data = self.plot_times
             y_data = self.results_delta_mag
             
-            # Statistik für die Hilfslinien berechnen
             val_brightest = np.min(y_data)
             val_faintest = np.max(y_data) 
             val_median = np.median(y_data) 
             
-            # Gleitenden Durchschnitt berechnen
+            # Gleitender Durchschnitt
             w_size = max(3, min(25, len(y_data) // 20))
             pad_left = w_size // 2
             pad_right = w_size - 1 - pad_left
@@ -812,43 +811,44 @@ class AstroBackend:
             else:
                 xlabel = "Zeit (Bilder)"
 
-            # Matplotlib Figure aufbauen
+            # Figure aufbauen
             fig, ax = plt.subplots(figsize=(6, 4), dpi=150)
             fig.patch.set_facecolor('#1a1a1a')
             
             margin_y = (val_faintest - val_brightest) * 0.1
-            margin_x = (max(x_data) - min(x_data)) * 0.08 # Hauch breiter für die Schrift
-            
+            margin_x = (max(x_data) - min(x_data)) * 0.08 
             canvas = FigureCanvasAgg(fig)
 
             for idx in range(total_frames):
                 filepath = self.results_filepaths[idx]
                 tx, ty = self.results_t_pos[idx] 
                 
-                # 1. BILD AUSLESEN UND CROPPEN
+                # BILD AUS FITS LESEN
+                crop_r = 200
+                ty_i, tx_i = int(ty), int(tx)
+                
                 with fits.open(filepath) as hdul:
                     data = hdul[0].data
                     
-                crop_r = 200
-                ty, tx = int(ty), int(tx)
-                y1, y2 = max(0, ty - crop_r), min(data.shape[0], ty + crop_r)
-                x1, x2 = max(0, tx - crop_r), min(data.shape[1], tx + crop_r)
-                
+                y1, y2 = max(0, ty_i - crop_r), min(data.shape[0], ty_i + crop_r)
+                x1, x2 = max(0, tx_i - crop_r), min(data.shape[1], tx_i + crop_r)
                 img_crop = data[y1:y2, x1:x2]
                 
+                # FITS stretchen (15% bis 99% für weniger Hintergrundrauschen)
                 vmin, vmax = np.percentile(img_crop, 15), np.percentile(img_crop, 99) 
                 if vmax - vmin == 0: vmax = vmin + 1 
                     
                 img_norm = np.clip((img_crop - vmin) / (vmax - vmin) * 255, 0, 255).astype(np.uint8)
                 img_color = cv2.cvtColor(img_norm, cv2.COLOR_GRAY2BGR)
                 
-                center_x = tx - x1
-                center_y = ty - y1
+                # Roter Kringel
+                center_x = tx_i - x1
+                center_y = ty_i - y1
                 cv2.circle(img_color, (center_x, center_y), self.aperture_r + 5, (0, 0, 255), 2)
                 
                 img_resized = cv2.resize(img_color, (600, 600), interpolation=cv2.INTER_NEAREST)
 
-                # 2. GRAPH UPDATEN
+                # GRAPH UPDATEN
                 ax.clear()
                 ax.set_facecolor('#1a1a1a')
                 ax.invert_yaxis()
@@ -860,28 +860,28 @@ class AstroBackend:
                 ax.tick_params(colors='white')
                 for spine in ax.spines.values(): spine.set_edgecolor('gray')
                 
-                # Horizontale Hilfslinien einzeichnen (zorder=1 damit sie hinten liegen)
+                # Hilfslinien
                 ax.axhline(val_brightest, color='#2ecc71', linestyle='--', alpha=0.4, linewidth=1, zorder=1)
                 ax.axhline(val_faintest, color='#e74c3c', linestyle='--', alpha=0.4, linewidth=1, zorder=1)
                 ax.axhline(val_median, color='gray', linestyle=':', alpha=0.5, linewidth=1, zorder=1)
                 
-                # --- NEU: Text ganz bündig nach rechts schieben und Box hinterlegen ---
+                # Beschriftungen der Linien
                 text_x = max(x_data) + margin_x * 0.95 
-                # Diese bbox macht einen kleinen dunkelgrauen Hintergrund hinter die Schrift
                 bbox_props = dict(boxstyle="square,pad=0.2", fc="#1a1a1a", ec="none")
                 
                 ax.text(text_x, val_brightest, 'Max', color='#2ecc71', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
                 ax.text(text_x, val_faintest, 'Min', color='#e74c3c', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
                 ax.text(text_x, val_median, 'Med', color='gray', va='center', ha='right', fontsize=8, weight='bold', bbox=bbox_props, zorder=10)
                 
-                # Den gleitenden Durchschnitt bis zum aktuellen Frame zeichnen
+                # Animierte Glättungskurve
                 if idx > 0:
                     ax.plot(x_data[:idx+1], y_smooth[:idx+1], "r--", linewidth=1.5, alpha=0.9, zorder=5)
                 
-                # Bisherige und aktuelle Punkte malen
+                # Messpunkte
                 ax.plot(x_data[:idx+1], y_data[:idx+1], marker='o', markersize=3, linestyle='', color='gray', alpha=0.5, zorder=6)
                 ax.plot(x_data[idx], y_data[idx], marker='o', markersize=8, color='red', zorder=7)
                 
+                # Canvas rendern
                 canvas.draw()
                 plot_img = np.array(canvas.buffer_rgba())
                 plot_bgr = cv2.cvtColor(plot_img, cv2.COLOR_RGBA2BGR)
@@ -890,17 +890,17 @@ class AstroBackend:
                 new_w = int(w * (600 / h))
                 plot_resized = cv2.resize(plot_bgr, (new_w, 600))
 
-                # 3. BEIDES NEBENEINANDER KLEBEN
+                # Frame zusammensetzen
                 final_frame = np.hstack((img_resized, plot_resized))
 
-                # 4. AN FFMPEG SENDEN
+                # An FFmpeg senden
                 is_success, buffer = cv2.imencode('.png', final_frame)
                 process.stdin.write(buffer.tobytes())
 
                 if progress_callback:
                     progress_callback((idx + 1) / total_frames)
 
-            # Aufräumen
+            # Abschließen
             process.stdin.close()
             process.wait()
             plt.close(fig)

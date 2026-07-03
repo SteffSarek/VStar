@@ -702,6 +702,7 @@ class VariableStarApp(ctk.CTk):
         self.update_idletasks()
 
         def video_task():
+            # Kein ext_folder mehr, einfach direkt rendern!
             success, msg = self.backend.export_animated_timelapse(
                 output_mp4=filepath, 
                 progress_callback=lambda p: self.after(0, lambda: self.status_label.configure(text=f"Rendere Video: {int(p*100)}%"))
@@ -711,6 +712,29 @@ class VariableStarApp(ctk.CTk):
 
         import threading
         threading.Thread(target=video_task, daemon=True).start()
+
+        def video_task():
+            # Wir übergeben jetzt den ext_folder an das Backend
+            success, msg = self.backend.export_animated_timelapse(
+                output_mp4=filepath, 
+                progress_callback=lambda p: self.after(0, lambda: self.status_label.configure(text=f"Rendere Video: {int(p*100)}%")),
+                ext_folder=ext_folder
+            )
+            
+            self.after(0, lambda: self._video_done(success, msg, filepath))
+
+        import threading
+        threading.Thread(target=video_task, daemon=True).start()
+
+    def _video_done(self, success, msg, filepath):
+        self.btn_export_vid.configure(state="normal", text="🎬 Animiertes Video erstellen")
+        if success:
+            self.status_label.configure(text="Video fertig!", text_color="green")
+            self.result_textbox.insert("end", f"\n\n--- VIDEO EXPORT ---\nGespeichert unter:\n{filepath}\n")
+            messagebox.showinfo("Erfolg", "Das animierte Timelapse-Video wurde erfolgreich erstellt!")
+        else:
+            self.status_label.configure(text="Fehler beim Rendern", text_color="red")
+            messagebox.showerror("Video Fehler", msg)
 
     def _video_done(self, success, msg, filepath):
         self.btn_export_vid.configure(state="normal", text="🎬 Animiertes Video erstellen")
