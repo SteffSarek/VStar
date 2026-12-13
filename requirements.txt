@@ -1,0 +1,8 @@
+PyQt6>=6.4.0
+astropy>=5.0
+photutils>=1.5.0
+astroquery>=0.4.6
+numpy>=1.21.0
+matplotlib>=3.5.0
+opencv-python>=4.5.0
+astroalign>=2.4.2
