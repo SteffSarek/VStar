@@ -167,16 +167,3 @@ python main.py
 4\. \*\*Sterne wählen:\*\* Zielstern im Bild anklicken (oder direkt einen markierten VSX-Stern wählen) und über \*\*Auto-Ensemble (Gaia DR3)\*\* automatisch stabile Vergleichssterne setzen lassen (einzelne Sterne lassen sich jederzeit manuell ergänzen oder entfernen).
 
 5\. \*\*Auswerten \& Exportieren:\*\* \*\*Serien-Photometrie starten\*\* und das Ergebnis als CSV, PNG, BAV-Paket oder synchronisiertes 24-fps MP4-Timelapse speichern.
-
-
-
-\---
-
-
-
-\## Hinweis
-
-
-
-Die lokalen Einstellungen (`vstar\_config.json`) sowie Logdateien (`\*.log`) werden automatisch über `.gitignore` ausgeschlossen, sodass keine persönlichen Pfade oder API-Keys versehentlich ins Repository gelangen.
-
