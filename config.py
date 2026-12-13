@@ -1,8 +1,27 @@
 import json
 import shutil
+import sys
 from pathlib import Path
 
-CONFIG_FILE = Path("vstar_config.json")
+
+def get_app_dir() -> Path:
+    """Gibt den dauerhaften Programmordner zurück (als .py oder kompilierte .exe)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def get_resource_path(filename: str) -> Path:
+    """Findet eingebettete Dateien wie VStar.ico auch in PyInstaller-Bundles (_MEIPASS)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / filename
+        if candidate.is_file():
+            return candidate
+    return get_app_dir() / filename
+
+
+CONFIG_FILE = get_app_dir() / "vstar_config.json"
 
 
 def get_default_config() -> dict:

@@ -7,6 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from config import get_app_dir
 from utils.logger import setup_logger
 from gui.main_window import MainWindow
 
@@ -14,7 +15,7 @@ from gui.main_window import MainWindow
 def main():
     logger, qt_handler = setup_logger(
         name="VStarAnalyzer",
-        log_file=str(BASE_DIR / "vstar_analyzer.log"),
+        log_file=str(get_app_dir() / "vstar_analyzer.log"),
     )
 
     # Unbehandelte Ausnahmen sicher protokollieren

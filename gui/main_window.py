@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from config import load_config, save_config
+from config import get_resource_path, load_config, save_config
 from core.astro_backend import AstroBackend
 from core.exporters import export_csv
 from core.tracking import micro_centroid
@@ -90,7 +90,7 @@ class MainWindow(QMainWindow):
         self.resize(1380, 880)
         self.setStyleSheet(DARK_STYLESHEET)
 
-        icon_path = Path("VStar.ico")
+        icon_path = get_resource_path("VStar.ico")
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
 
